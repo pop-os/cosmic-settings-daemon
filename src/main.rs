@@ -35,6 +35,7 @@ mod locale;
 mod location;
 mod logind_session;
 mod pipewire;
+mod taint;
 mod theme;
 mod time;
 mod utils;
@@ -638,6 +639,7 @@ async fn main() -> ExitCode {
             });
 
             tokio::task::spawn_local(battery::low_power_monitor());
+            tokio::task::spawn_local(taint::monitor());
 
             let conn_clone = connection.clone();
             task::spawn_local(async move {
