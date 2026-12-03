@@ -91,9 +91,7 @@ impl BrightnessDevice {
                         displays = Display::enumerate();
                     }
                     let value = displays.iter_mut().find_map(|d| {
-                        d.update_capabilities().ok()?;
-                        let feature = d.info.mccs_database.get(BRIGHTNESS)?;
-                        Some(d.handle.get_vcp_feature(feature.code).ok()?.value() as u32)
+                        Some(d.handle.get_vcp_feature(BRIGHTNESS).ok()?.value() as u32)
                     });
                     for read in reads {
                         _ = read.send(value);
