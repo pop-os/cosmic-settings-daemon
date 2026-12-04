@@ -15,12 +15,20 @@ fn invalid_data<E: Error + Send + Sync + 'static>(err: E) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, err)
 }
 
+fn read_brightness(displays: &mut Vec<Display>) -> Option<u16> {
+    if displays.is_empty() {
+        *displays = Display::enumerate();
+    }
+    displays
+        .iter_mut()
+        .find_map(|display| Some(display.handle.get_vcp_feature(BRIGHTNESS).ok()?.value()))
+}
+
 type ReadRequest = oneshot::Sender<Option<u32>>;
 
 struct DdcThread {
-    brightness: Mutex<(u16, bool, Vec<ReadRequest>)>,
+    brightness: Mutex<(Option<u16>, bool, Vec<ReadRequest>)>,
     condvar: std::sync::Condvar,
-    loading: std::sync::atomic::AtomicBool,
 }
 
 pub struct BrightnessDevice {
@@ -41,9 +49,8 @@ impl Drop for BrightnessDevice {
 impl BrightnessDevice {
     pub fn external() -> Self {
         let brightness_update: Arc<DdcThread> = Arc::new(DdcThread {
-            brightness: Mutex::new((100u16, false, Vec::new())),
+            brightness: Mutex::new((None, false, Vec::new())),
             condvar: std::sync::Condvar::new(),
-            loading: false.into(),
         });
         let brightness_dcc = brightness_update.clone();
         let displays_empty = Display::enumerate().is_empty();
@@ -59,61 +66,59 @@ impl BrightnessDevice {
             const IDLE_TIMEOUT: Duration = Duration::from_secs(2);
 
             let mut displays: Vec<Display> = Vec::new();
-            let mut cur = 100;
+            let mut cur = None;
+            let mut write = None;
+            let mut reads: Vec<ReadRequest> = Vec::new();
             'outer: loop {
-                let (brightness, reads) = {
-                    let mut guard = brightness_update.brightness.lock().unwrap();
-                    loop {
-                        match &mut *guard {
-                            (_, true, _) => break 'outer,
-                            (b, _, _) if *b != cur => break (*b, Vec::new()),
-                            (_, _, reads) if !reads.is_empty() => {
-                                break (cur, std::mem::take(reads));
-                            }
-                            _ => {}
-                        }
-                        if displays.is_empty() {
-                            guard = brightness_update.condvar.wait(guard).unwrap();
-                        } else {
-                            let (g, res) = brightness_update.condvar.wait_timeout(guard, IDLE_TIMEOUT).unwrap();
-                            guard = g;
-                            if res.timed_out() {
-                                // Idle: release the i2c fds so unplugged
-                                // displays can be torn down by the kernel.
-                                displays.clear();
-                            }
-                        }
-                    }
-                };
-
-                if !reads.is_empty() {
+                if let Some(brightness) = write {
+                    cur = Some(brightness);
                     if displays.is_empty() {
                         displays = Display::enumerate();
                     }
-                    let value = displays.iter_mut().find_map(|d| {
-                        Some(d.handle.get_vcp_feature(BRIGHTNESS).ok()?.value() as u32)
-                    });
-                    for read in reads {
-                        _ = read.send(value);
+                    for display in &mut displays {
+                        if display.update_capabilities().is_err() {
+                            continue;
+                        }
+
+                        if let Err(err) = display.handle.set_vcp_feature(BRIGHTNESS, brightness) {
+                            log::error!("Failed to set brightness: {err:?}");
+                        }
                     }
-                    continue;
+                } else if cur.is_none() && !reads.is_empty() {
+                    cur = read_brightness(&mut displays);
                 }
 
-                brightness_update.loading.store(true, std::sync::atomic::Ordering::Release);
-                cur = brightness;
-                if displays.is_empty() {
-                    displays = Display::enumerate();
+                let mut guard = brightness_update.brightness.lock().unwrap();
+                if let Some(value) = cur {
+                    guard.0.get_or_insert(value);
                 }
-                for display in &mut displays {
-                    if display.update_capabilities().is_err() {
-                        continue;
-                    }
-
-                    if let Err(err) = display.handle.set_vcp_feature(BRIGHTNESS, brightness) {
-                        log::error!("Failed to set brightness: {err:?}");
-                    }
+                for read in reads.drain(..) {
+                    _ = read.send(guard.0.map(u32::from));
                 }
-                brightness_update.loading.store(false, std::sync::atomic::Ordering::Release);
+                (write, reads) = loop {
+                    match &mut *guard {
+                        (_, true, _) => break 'outer,
+                        (Some(b), _, _) if Some(*b) != cur => break (Some(*b), Vec::new()),
+                        (_, _, pending) if !pending.is_empty() => {
+                            break (None, std::mem::take(pending));
+                        }
+                        _ => {}
+                    }
+                    if displays.is_empty() {
+                        guard = brightness_update.condvar.wait(guard).unwrap();
+                    } else {
+                        let (g, res) = brightness_update
+                            .condvar
+                            .wait_timeout(guard, IDLE_TIMEOUT)
+                            .unwrap();
+                        guard = g;
+                        if res.timed_out() {
+                            // Idle: release the i2c fds so unplugged
+                            // displays can be torn down by the kernel.
+                            displays.clear();
+                        }
+                    }
+                };
             }
         });
 
@@ -145,20 +150,19 @@ impl BrightnessDevice {
         }
 
         if ret.is_err() {
-            if self.brightness_dcc.loading.load(std::sync::atomic::Ordering::Acquire) {
-                return Ok(self.brightness_dcc.brightness.lock().unwrap().0.into());
-            }
-            let (tx, rx) = oneshot::channel();
-            {
+            let rx = {
                 let mut g = self.brightness_dcc.brightness.lock().unwrap();
+                if let Some(value) = g.0 {
+                    return Ok(value.into());
+                }
+                let (tx, rx) = oneshot::channel();
                 g.2.retain(|read| !read.is_closed());
                 g.2.push(tx);
-            }
+                rx
+            };
             self.brightness_dcc.condvar.notify_all();
-            match time::timeout(Duration::from_secs(10), rx).await {
-                Ok(Ok(Some(value))) => return Ok(value),
-                Err(_) => return Ok(self.brightness_dcc.brightness.lock().unwrap().0.into()),
-                Ok(_) => {}
+            if let Ok(Ok(Some(value))) = time::timeout(Duration::from_secs(10), rx).await {
+                return Ok(value);
             }
         }
         ret
@@ -268,7 +272,7 @@ impl BrightnessDevice {
         let clamped = value.clamp(self.min_brightness(), self.max_brightness.unwrap_or(100));
 
         let b_dcc = (clamped * 100 / self.max_brightness.unwrap_or(100)) as u16;
-        self.brightness_dcc.brightness.lock().unwrap().0 = b_dcc;
+        self.brightness_dcc.brightness.lock().unwrap().0 = Some(b_dcc);
 
         self.brightness_dcc.condvar.notify_all();
 

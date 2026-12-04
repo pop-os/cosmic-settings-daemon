@@ -56,6 +56,7 @@ struct SettingsDaemon {
     logind_session: Option<LogindSessionProxy<'static>>,
     a11y_session: Option<Mutex<a11y_zbus::StatusProxy<'static>>>,
     display_brightness_device: BrightnessDevice,
+    display_brightness_step: Mutex<()>,
     #[allow(clippy::type_complexity)]
     watched_configs: Arc<
         RwLock<HashMap<(String, u64), (Connection, ObjectPath<'static>, WellKnownName<'static>)>>,
@@ -225,6 +226,7 @@ impl SettingsDaemon {
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) {
+        let _step = self.display_brightness_step.lock().await;
         let value = self.display_brightness().await;
         let max_raw = self.max_display_brightness().await;
         let target = next_target_raw(value, max_raw, 1);
@@ -236,6 +238,7 @@ impl SettingsDaemon {
         &self,
         #[zbus(signal_emitter)] emitter: SignalEmitter<'_>,
     ) {
+        let _step = self.display_brightness_step.lock().await;
         let value = self.display_brightness().await;
         let max_raw = self.max_display_brightness().await;
         let target = next_target_raw(value, max_raw, -1);
@@ -621,6 +624,7 @@ async fn main() -> ExitCode {
                 logind_session: logind_session.ok(),
                 a11y_session: a11y_session.ok().map(Mutex::new),
                 display_brightness_device,
+                display_brightness_step: Mutex::new(()),
                 watched_configs: watched_configs.clone(),
                 watched_states: watched_states.clone(),
                 wayland_sender: wayland::run(),
