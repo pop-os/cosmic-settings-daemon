@@ -15,9 +15,22 @@ fn invalid_data<E: Error + Send + Sync + 'static>(err: E) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, err)
 }
 
+fn enumerate_displays(displays: &mut Vec<Display>) -> Option<u16> {
+    let mut brightness = None;
+    *displays = Display::enumerate();
+    displays.retain_mut(|display| match display.handle.get_vcp_feature(BRIGHTNESS) {
+        Ok(value) => {
+            brightness.get_or_insert(value.value());
+            true
+        }
+        Err(_) => false,
+    });
+    brightness
+}
+
 fn read_brightness(displays: &mut Vec<Display>) -> Option<u16> {
     if displays.is_empty() {
-        *displays = Display::enumerate();
+        return enumerate_displays(displays);
     }
     displays
         .iter_mut()
@@ -73,13 +86,9 @@ impl BrightnessDevice {
                 if let Some(brightness) = write {
                     cur = Some(brightness);
                     if displays.is_empty() {
-                        displays = Display::enumerate();
+                        enumerate_displays(&mut displays);
                     }
                     for display in &mut displays {
-                        if display.update_capabilities().is_err() {
-                            continue;
-                        }
-
                         if let Err(err) = display.handle.set_vcp_feature(BRIGHTNESS, brightness) {
                             log::error!("Failed to set brightness: {err:?}");
                         }
