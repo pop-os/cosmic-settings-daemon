@@ -545,77 +545,88 @@ async fn main() -> ExitCode {
             let xdg_config_clone = xdg_config.clone();
             let xdg_state_clone = xdg_state.clone();
             let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-            let mut watcher =
-                notify::recommended_watcher(move |res: Result<notify::Event, notify::Error>| {
-                    if let Ok(event) = res {
-                        match &event.kind {
-                            EventKind::Access(_) | EventKind::Modify(ModifyKind::Metadata(_)) => {
-                                // Data not mutated
-                                return;
-                            }
-                            _ => {}
+            let event_handler = move |res: Result<notify::Event, notify::Error>| {
+                if let Ok(event) = res {
+                    match &event.kind {
+                        EventKind::Access(_) | EventKind::Modify(ModifyKind::Metadata(_)) => {
+                            // Data not mutated
+                            return;
                         }
-                        let msgs: Vec<_> = event
-                            .paths
-                            .into_iter()
-                            .filter_map(|path| {
-                                if !path.is_file() {
-                                    return None;
-                                }
-                                let (path, is_state) = if let Some(path) = xdg_config_clone
-                                    .as_ref()
-                                    .and_then(|prefix| path.strip_prefix(prefix).ok())
-                                {
-                                    (path, false)
-                                } else {
-                                    let path = xdg_state_clone
-                                        .as_ref()
-                                        .and_then(|prefix| path.strip_prefix(prefix).ok())?;
-                                    (path, true)
-                                };
-                                // really only care about keys
-                                if path.starts_with(".atomicwrite") {
-                                    return None;
-                                }
-
-                                let key = path.file_name().map(|f| f.to_string_lossy())?;
-                                let version = path.parent().and_then(|parent_dir| {
-                                    parent_dir
-                                        .file_name()
-                                        .and_then(|f| f.to_str())
-                                        .and_then(|f| {
-                                            f.strip_prefix('v').and_then(|f| f.parse::<u64>().ok())
-                                        })
-                                })?;
-
-                                let id = path.parent().and_then(|parent_dir| {
-                                    parent_dir.parent().map(|f| f.to_string_lossy())
-                                })?;
-
-                                if is_state {
-                                    Some(Change::State(id.into_owned(), key.into_owned(), version))
-                                } else {
-                                    Some(Change::Config(id.into_owned(), key.into_owned(), version))
-                                }
-                            })
-                            .collect();
-                        if let Err(err) = tx.send(msgs) {
-                            log::error!("Failed to send config change: {}", err);
-                        }
+                        _ => {}
                     }
-                })
-                .expect("Failed to create notify watcher");
+                    let msgs: Vec<_> = event
+                        .paths
+                        .into_iter()
+                        .filter_map(|path| {
+                            if !path.is_file() {
+                                return None;
+                            }
+                            let (path, is_state) = if let Some(path) = xdg_config_clone
+                                .as_ref()
+                                .and_then(|prefix| path.strip_prefix(prefix).ok())
+                            {
+                                (path, false)
+                            } else {
+                                let path = xdg_state_clone
+                                    .as_ref()
+                                    .and_then(|prefix| path.strip_prefix(prefix).ok())?;
+                                (path, true)
+                            };
+                            // really only care about keys
+                            if path.starts_with(".atomicwrite") {
+                                return None;
+                            }
 
-            if let Some(xdg_config) = xdg_config
-                && let Err(err) = watcher.watch(&xdg_config, notify::RecursiveMode::Recursive)
-            {
-                log::error!("Failed to watch xdg config dir: {}", err);
-            }
-            if let Some(xdg_state) = xdg_state
-                && let Err(err) = watcher.watch(&xdg_state, notify::RecursiveMode::Recursive)
-            {
-                log::error!("Failed to watch xdg state dir: {}", err);
-            }
+                            let key = path.file_name().map(|f| f.to_string_lossy())?;
+                            let version = path.parent().and_then(|parent_dir| {
+                                parent_dir
+                                    .file_name()
+                                    .and_then(|f| f.to_str())
+                                    .and_then(|f| {
+                                        f.strip_prefix('v').and_then(|f| f.parse::<u64>().ok())
+                                    })
+                            })?;
+
+                            let id = path.parent().and_then(|parent_dir| {
+                                parent_dir.parent().map(|f| f.to_string_lossy())
+                            })?;
+
+                            if is_state {
+                                Some(Change::State(id.into_owned(), key.into_owned(), version))
+                            } else {
+                                Some(Change::Config(id.into_owned(), key.into_owned(), version))
+                            }
+                        })
+                        .collect();
+                    if let Err(err) = tx.send(msgs) {
+                        log::error!("Failed to send config change: {}", err);
+                    }
+                }
+            };
+            task::spawn_local(async move {
+                let mut sleep = Duration::from_millis(100);
+                let mut watcher = loop {
+                    match notify::recommended_watcher(event_handler.clone()) {
+                        Ok(watcher) => break watcher,
+                        Err(err) => log::error!(
+                            "Failed to create notify watcher: {err}. Will try again in {sleep:?}"
+                        ),
+                    }
+                    tokio::time::sleep(sleep).await;
+                    sleep = sleep.saturating_mul(2).min(Duration::from_secs(60));
+                };
+                if let Some(xdg_config) = xdg_config
+                    && let Err(err) = watcher.watch(&xdg_config, notify::RecursiveMode::Recursive)
+                {
+                    log::error!("Failed to watch xdg config dir: {}", err);
+                }
+                if let Some(xdg_state) = xdg_state
+                    && let Err(err) = watcher.watch(&xdg_state, notify::RecursiveMode::Recursive)
+                {
+                    log::error!("Failed to watch xdg state dir: {}", err);
+                }
+                std::future::pending::<()>().await;
+            });
             let watched_configs = Arc::new(RwLock::new(HashMap::new()));
             let watched_states = Arc::new(RwLock::new(HashMap::new()));
             let settings_daemon = SettingsDaemon {
