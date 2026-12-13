@@ -12,7 +12,6 @@ Build-Depends:
   libinput-dev,
   libpipewire-0.3-dev,
   libspa-0.2-dev,
-  libssl-dev,
   libxkbcommon-dev,
   pkg-config,
 Standards-Version: 4.3.0
