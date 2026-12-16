@@ -52,11 +52,17 @@ dirs = "7.0.0"
 futures = "0.3.34"
 futures-util = "0.3.34"
 geonames = { path = "geonames" }
-libcosmic = { git = "https://github.com/pop-os/libcosmic", default-features = false }
+i18n-embed = { version = "0.16.0", features = [
+    "fluent-system",
+    "desktop-requester",
+] }
+i18n-embed-fl = "0.10.1"
+libcosmic ={ git = "https://github.com/pop-os/libcosmic", default-features = false }
 locale1-zbus = { git = "https://github.com/pop-os/dbus-settings-bindings" }
 log = "0.4.35"
 notify = "8.2.1"
 notify-rust = "4.18.2"
+rust-embed = "8.14.0"
 serde = "1.0.229"
 sunrise = "2.1.0"
 tokio = { workspace = true, features = ["macros", "net", "rt", "signal"] }

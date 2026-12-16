@@ -1,10 +1,11 @@
+use crate::fl;
 use futures::FutureExt;
 use notify_rust::Notification;
 use std::pin::Pin;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::Receiver;
 use tokio::sync::mpsc::error::TryRecvError;
-use tokio_stream::StreamExt;
+use tokio_stream::{Stream, StreamExt};
 use upower_zbus::{BatteryLevel, BatteryType, DeviceProxy, UPowerProxy};
 
 pub type OnBatteryFn = Box<dyn Fn(bool) -> Pin<Box<dyn Future<Output = bool>>>>;
@@ -112,15 +113,81 @@ pub async fn low_power_monitor() {
     let Ok(device) = upower.get_display_device().await else {
         return;
     };
-    if !matches!(device.type_().await, Ok(BatteryType::Battery)) {
-        return;
+
+    let mut type_changes = device.receive_type__changed().await;
+    loop {
+        let device_type = device.type_().await.ok();
+        let type_changed = async {
+            while let Some(change) = type_changes.next().await {
+                if change.get().await.ok() != device_type {
+                    return true;
+                }
+            }
+            false
+        };
+
+        tokio::select! {
+            () = monitor_battery(&conn, &upower, &device, device_type) => return,
+            changed = type_changed => {
+                if !changed {
+                    return;
+                }
+            }
+        }
+    }
+}
+
+async fn monitor_battery(
+    conn: &zbus::Connection,
+    upower: &UPowerProxy<'static>,
+    device: &DeviceProxy<'static>,
+    device_type: Option<BatteryType>,
+) {
+    let battery = match device_type {
+        Some(BatteryType::Battery) => device.clone(),
+        Some(BatteryType::Ups) => match laptop_battery(conn, upower).await {
+            Some(battery) => battery,
+            None => return futures::future::pending().await,
+        },
+        _ => return futures::future::pending().await,
+    };
+
+    let plug_events = watch_battery_plug_events(conn, upower).await;
+    let percentages = battery
+        .receive_percentage_changed()
+        .await
+        .then(|change| async move { change.get().await.ok() });
+    let low = fl!("battery-low");
+    let critical = fl!("battery-critical");
+    monitor(percentages, plug_events, &low, &critical).await;
+}
+
+async fn laptop_battery(
+    conn: &zbus::Connection,
+    upower: &UPowerProxy<'static>,
+) -> Option<DeviceProxy<'static>> {
+    for path in upower.enumerate_devices().await.ok()? {
+        if let Ok(device) = DeviceProxy::new(conn, path).await
+            && device.type_().await == Ok(BatteryType::Battery)
+            && device.power_supply().await.unwrap_or_default()
+        {
+            return Some(device);
+        }
     }
 
+    None
+}
+
+pub async fn monitor(
+    percentages: impl Stream<Item = Option<f64>>,
+    (mut is_on_battery, battery_plug_watch): (bool, OnBatteryFn),
+    low: &str,
+    critical: &str,
+) {
     let mut current_battery = BatteryLevel::Full;
     let mut last_critical_notification = Instant::now();
     let mut last_low_notification = last_critical_notification;
-    let mut percent_changed_stream = device.receive_percentage_changed().await;
-    let (mut is_on_battery, battery_plug_watch) = watch_battery_plug_events(&conn, &upower).await;
+    let mut percentages = std::pin::pin!(percentages);
 
     let (nag_tx, nag_rx) = tokio::sync::mpsc::channel(1);
     tokio::task::spawn_local(critical_battery_nag(nag_rx));
@@ -136,12 +203,12 @@ pub async fn low_power_monitor() {
                 }
             },
 
-            result = percent_changed_stream.next() => {
-                let Some(message) = result else {
+            result = percentages.next() => {
+                let Some(reading) = result else {
                     break
                 };
 
-                if let Ok(new_percent) = message.get().await {
+                if let Some(new_percent) = reading {
                     match new_percent {
                         percent if percent < 10.0 => {
                             if current_battery == BatteryLevel::Critical {
@@ -156,7 +223,7 @@ pub async fn low_power_monitor() {
                                 last_critical_notification = now;
                                 let _res = Notification::new()
                                     .appname("")
-                                    .summary("Battery Critical")
+                                    .summary(critical)
                                     .icon("dialog-warning-symbolic")
                                     .urgency(notify_rust::Urgency::Critical)
                                     .timeout(Duration::from_secs(30))
@@ -185,7 +252,7 @@ pub async fn low_power_monitor() {
                                 last_low_notification = now;
                                 let _res = Notification::new()
                                     .appname("")
-                                    .summary("Battery Low")
+                                    .summary(low)
                                     .icon("dialog-warning-symbolic")
                                     .urgency(notify_rust::Urgency::Normal)
                                     .timeout(Duration::from_secs(5))

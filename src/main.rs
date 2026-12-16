@@ -4,17 +4,20 @@
 use brightness_device::BrightnessDevice;
 use cosmic_config::ConfigGet;
 use futures::lock::Mutex;
+use i18n_embed::DesktopLanguageRequester;
+use i18n_embed::fluent::{FluentLanguageLoader, fluent_language_loader};
 use logind_session::LogindSessionProxy;
 use notify::event::ModifyKind;
 use notify::{EventKind, Watcher};
+use rust_embed::RustEmbed;
 use std::collections::{HashMap, HashSet};
 use std::io;
 use std::num::NonZeroUsize;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 use theme::watch_theme;
 use tokio::io::Interest;
@@ -36,8 +39,27 @@ mod location;
 mod logind_session;
 mod theme;
 mod time;
+mod ups;
 mod utils;
 mod wayland;
+
+pub static LANG_LOADER: LazyLock<FluentLanguageLoader> =
+    LazyLock::new(|| fluent_language_loader!());
+
+#[derive(RustEmbed)]
+#[folder = "i18n"]
+struct Localizations;
+
+#[macro_export]
+macro_rules! fl {
+    ($message_id:literal) => {{
+        i18n_embed_fl::fl!($crate::LANG_LOADER, $message_id)
+    }};
+
+    ($message_id:literal, $($args:expr),*) => {{
+        i18n_embed_fl::fl!($crate::LANG_LOADER, $message_id, $($args), *)
+    }};
+}
 
 // Use seperate HasDisplayBrightness, or -1?
 // Is it fair to assume a display device will notify on change?
@@ -65,6 +87,7 @@ struct SettingsDaemon {
         RwLock<HashMap<(String, u64), (Connection, ObjectPath<'static>, WellKnownName<'static>)>>,
     >,
     wayland_sender: calloop::channel::Sender<wayland::Cmd>,
+    ups: tokio::sync::watch::Receiver<Option<ups::Status>>,
 }
 
 #[derive(Debug)]
@@ -220,6 +243,14 @@ impl SettingsDaemon {
 
     #[zbus(property)]
     async fn set_keyboard_brightness(&self, _value: i32) {}
+
+    #[zbus(property)]
+    async fn ups(&self) -> (bool, bool, f64, i64) {
+        match *self.ups.borrow() {
+            Some(ups) => (true, ups.on_battery, ups.percentage, ups.time_to_empty),
+            None => (false, false, 0.0, 0),
+        }
+    }
 
     async fn increase_display_brightness(
         &self,
@@ -498,6 +529,11 @@ async fn main() -> ExitCode {
         .with(log_layer)
         .init();
 
+    let requested_languages = DesktopLanguageRequester::requested_languages();
+    if let Err(err) = i18n_embed::select(&*LANG_LOADER, &Localizations, &requested_languages) {
+        log::error!("Failed to load the translations: {err}");
+    }
+
     if let Err(err) = greeter::sync_with_greeter() {
         log::error!("Failed to sync with greeter. {err:?}");
     }
@@ -618,6 +654,7 @@ async fn main() -> ExitCode {
             }
             let watched_configs = Arc::new(RwLock::new(HashMap::new()));
             let watched_states = Arc::new(RwLock::new(HashMap::new()));
+            let ups = ups::status();
             let settings_daemon = SettingsDaemon {
                 varlink_daemon: varlink_daemon_context.clone(),
                 logind_session: logind_session.ok(),
@@ -627,6 +664,7 @@ async fn main() -> ExitCode {
                 watched_configs: watched_configs.clone(),
                 watched_states: watched_states.clone(),
                 wayland_sender: wayland::run(),
+                ups: ups.clone(),
             };
 
             let connection = zbus::connection::Builder::session()
@@ -640,6 +678,7 @@ async fn main() -> ExitCode {
                 backlight_monitor_task(backlights, conn_clone).await;
             });
 
+            tokio::task::spawn_local(ups::monitor(connection.clone(), ups));
             tokio::task::spawn_local(battery::low_power_monitor());
 
             let conn_clone = connection.clone();
