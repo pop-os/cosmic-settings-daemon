@@ -37,6 +37,7 @@ mod greeter;
 mod locale;
 mod location;
 mod logind_session;
+mod taint;
 mod theme;
 mod time;
 mod ups;
@@ -680,6 +681,7 @@ async fn main() -> ExitCode {
 
             tokio::task::spawn_local(ups::monitor(connection.clone(), ups));
             tokio::task::spawn_local(battery::low_power_monitor());
+            tokio::task::spawn_local(taint::monitor());
 
             let conn_clone = connection.clone();
             task::spawn_local(async move {
