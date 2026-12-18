@@ -91,6 +91,7 @@
                 ./config
                 ./cosmic-pipewire
                 ./cosmic-settings-daemon-config
+                ./cosmic-sound-theme
                 ./data
                 ./geonames
                 ./src
