@@ -8,6 +8,8 @@ publish = false
 [dependencies]
 cosmic-settings-audio-core = { path = "../audio-core" }
 cosmic-settings-audio-server = { path = "../audio-server" }
+cosmic-settings-printers-core = { git = "https://github.com/Abd002/cosmic-printers.git", optional = true }
+cosmic-settings-printers-server = { git = "https://github.com/Abd002/cosmic-printers.git", optional = true }
 dirs = "7.0.0"
 futures-util = "0.3.34"
 serde = "1.0.229"
@@ -17,3 +19,8 @@ tracing = "0.1.44"
 [dependencies.zlink]
 workspace = true
 features = ["idl", "introspection", "tokio", "tracing", "server", "service"]
+
+
+[features]
+default = ["printers"]
+printers = ["dep:cosmic-settings-printers-core", "dep:cosmic-settings-printers-server"]
