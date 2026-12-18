@@ -29,7 +29,7 @@ cosmic-theme = { git = "https://github.com/pop-os/libcosmic" }
 tokio = { version = "1.54.1" }
 
 [workspace.dependencies.zlink]
-version = "0.8"
+version = "0.9"
 default-features = false
 features = ["tokio"]
 
@@ -82,3 +82,9 @@ calloop-wayland-source = "0.4.1"
 # iced_futures = { git = "https://github.com/pop-os/libcosmic//", branch = "bundles" }
 # cosmic-config = { git = "https://github.com/pop-os/libcosmic//", branch = "bundles" }
 # cosmic-theme = { git = "https://github.com/pop-os/libcosmic//", branch = "bundles" }
+
+[features]
+default = ["printers"]
+
+# Needs the CUPS C library and headers.
+printers = ["cosmic-settings-varlink-server/printers"]

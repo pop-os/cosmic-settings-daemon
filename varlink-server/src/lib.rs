@@ -10,8 +10,11 @@
 
 use cosmic_settings_audio_core as audio;
 use cosmic_settings_audio_server as audio_server;
+#[cfg(feature = "printers")]
 use cosmic_settings_printers_core as printers;
+#[cfg(feature = "printers")]
 use cosmic_settings_printers_server as printers_server;
+#[cfg(feature = "printers")]
 use futures_util::{Stream, StreamExt};
 use std::{os::fd::OwnedFd, path::PathBuf, sync::Arc};
 use tokio::sync::Mutex;
@@ -20,11 +23,14 @@ pub async fn init() -> (Daemon, impl Future<Output = ()> + 'static + Send) {
     let (audio_ctx, audio_ctx_rx) = audio_server::Context::new().await;
 
     // Keep track of printing changes even when Settings isn't open.
+    #[cfg(feature = "printers")]
     let printers_server = printers_server::Server::new();
+    #[cfg(feature = "printers")]
     printers_server.start_watching().await;
 
     let daemon = Daemon(Arc::new(Mutex::new(DaemonInner {
         audio_server: audio_server::Server::new(audio_ctx.clone()).await,
+        #[cfg(feature = "printers")]
         printers_server,
     })));
 
@@ -46,22 +52,36 @@ impl Daemon {
         let listener = zlink::tokio::unix::bind(&socket_path)
             .expect("zlink service failed to bind unix socket");
 
-        if let Err(why) = zlink::Server::new(listener, self).run().await {
+        let service = Service {
+            audio: Audio(self.0.clone()),
+            #[cfg(feature = "printers")]
+            printers: Printers(self.0),
+        };
+
+        if let Err(why) = zlink::Server::new(listener, service).run().await {
             tracing::error!("zlink service failed: {}", why);
         }
     }
 }
 
-#[zlink::service(interface = "com.system76.CosmicSettings")]
-impl<Sock> Daemon
+#[derive(zlink::Service)]
+struct Service {
+    audio: Audio,
+    #[cfg(feature = "printers")]
+    printers: Printers,
+}
+
+struct Audio(Arc<Mutex<DaemonInner>>);
+
+#[cfg(feature = "printers")]
+struct Printers(Arc<Mutex<DaemonInner>>);
+
+#[zlink::interface("com.system76.CosmicSettings.Audio")]
+impl<Sock> Audio
 where
     Sock::ReadHalf: zlink::connection::socket::FetchPeerCredentials,
 {
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "RecvEvents",
-        return_fds
-    )]
+    #[zlink(rename = "RecvEvents", return_fds)]
     pub async fn audio_recv_events(&mut self) -> (Result<(), audio::Error>, Vec<OwnedFd>) {
         let mut fds = Vec::new();
         let mut this = self.0.lock().await;
@@ -76,11 +96,7 @@ where
         (reply, fds)
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "RecvEventsV2",
-        return_fds
-    )]
+    #[zlink(rename = "RecvEventsV2", return_fds)]
     pub async fn audio_recv_events_v2(&mut self) -> (Result<(), audio::Error>, Vec<OwnedFd>) {
         let mut fds = Vec::new();
         let mut this = self.0.lock().await;
@@ -95,10 +111,7 @@ where
         (reply, fds)
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "DefaultSink"
-    )]
+    #[zlink(rename = "DefaultSink")]
     pub async fn audio_default_sink(&mut self) -> Result<audio::Node, audio::Error> {
         self.0
             .lock()
@@ -109,10 +122,7 @@ where
             .ok_or(audio::Error::NoActiveSink)
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "DefaultSource"
-    )]
+    #[zlink(rename = "DefaultSource")]
     pub async fn audio_default_source(&mut self) -> Result<audio::Node, audio::Error> {
         self.0
             .lock()
@@ -123,10 +133,7 @@ where
             .ok_or(audio::Error::NoActiveSource)
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "SelectHeadphoneProfile"
-    )]
+    #[zlink(rename = "SelectHeadphoneProfile")]
     pub async fn audio_select_headphone_profile(
         &mut self,
         device_id: u32,
@@ -139,10 +146,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "SelectHeadsetProfile"
-    )]
+    #[zlink(rename = "SelectHeadsetProfile")]
     pub async fn audio_select_headset_profile(
         &mut self,
         device_id: u32,
@@ -155,55 +159,37 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "SinkMuteToggle"
-    )]
+    #[zlink(rename = "SinkMuteToggle")]
     pub async fn audio_sink_mute_toggle(&mut self) -> Result<audio::Mute, audio::Error> {
         self.0.lock().await.audio_server.sink_mute_toggle().await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "SinkVolumeLower"
-    )]
+    #[zlink(rename = "SinkVolumeLower")]
     pub async fn audio_sink_volume_lower(&mut self) -> Result<audio::Volume, audio::Error> {
         self.0.lock().await.audio_server.sink_volume_lower().await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "SinkVolumeRaise"
-    )]
+    #[zlink(rename = "SinkVolumeRaise")]
     pub async fn audio_sink_volume_raise(&mut self) -> Result<audio::Volume, audio::Error> {
         self.0.lock().await.audio_server.sink_volume_raise().await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "SourceMuteToggle"
-    )]
+    #[zlink(rename = "SourceMuteToggle")]
     pub async fn audio_source_mute_toggle(&mut self) -> Result<audio::Mute, audio::Error> {
         self.0.lock().await.audio_server.source_mute_toggle().await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "SourceVolumeLower"
-    )]
+    #[zlink(rename = "SourceVolumeLower")]
     pub async fn audio_source_volume_lower(&mut self) -> Result<audio::Volume, audio::Error> {
         self.0.lock().await.audio_server.source_volume_lower().await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "SourceVolumeRaise"
-    )]
+    #[zlink(rename = "SourceVolumeRaise")]
     pub async fn audio_source_volume_raise(&mut self) -> Result<audio::Volume, audio::Error> {
         self.0.lock().await.audio_server.source_volume_raise().await
     }
 
-    #[zlink(interface = "com.system76.CosmicSettings.Audio", rename = "SetDefault")]
+    #[zlink(rename = "SetDefault")]
     pub async fn audio_set_default(
         &mut self,
         node_id: u32,
@@ -217,7 +203,7 @@ where
             .await
     }
 
-    #[zlink(interface = "com.system76.CosmicSettings.Audio", rename = "SetProfile")]
+    #[zlink(rename = "SetProfile")]
     pub async fn audio_set_profile(
         &mut self,
         device_id: u32,
@@ -232,7 +218,7 @@ where
             .await
     }
 
-    #[zlink(interface = "com.system76.CosmicSettings.Audio", rename = "SetRoute")]
+    #[zlink(rename = "SetRoute")]
     pub async fn audio_set_route(
         &mut self,
         device_id: u32,
@@ -248,10 +234,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "SetSinkVolume"
-    )]
+    #[zlink(rename = "SetSinkVolume")]
     pub async fn audio_set_sink_volume(
         &mut self,
         volume: u32,
@@ -264,10 +247,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "SetSourceVolume"
-    )]
+    #[zlink(rename = "SetSourceVolume")]
     pub async fn audio_set_source_volume(
         &mut self,
         volume: u32,
@@ -280,10 +260,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "SetNodeMute"
-    )]
+    #[zlink(rename = "SetNodeMute")]
     pub async fn audio_set_node_mute(
         &mut self,
         node_id: u32,
@@ -297,10 +274,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "SetNodeVolume"
-    )]
+    #[zlink(rename = "SetNodeVolume")]
     pub async fn audio_set_node_volume(
         &mut self,
         node_id: u32,
@@ -314,10 +288,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "SetNodeVolumeBalance"
-    )]
+    #[zlink(rename = "SetNodeVolumeBalance")]
     pub async fn audio_set_node_volume_balance(
         &mut self,
         node_id: u32,
@@ -331,10 +302,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Audio",
-        rename = "SetPlaybackSink"
-    )]
+    #[zlink(rename = "SetPlaybackSink")]
     pub async fn audio_set_playback_sink(
         &mut self,
         playback_id: u32,
@@ -347,11 +315,12 @@ where
             .set_playback_sink(playback_id, sink_id)
             .await
     }
+}
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "ListPrinters"
-    )]
+#[cfg(feature = "printers")]
+#[zlink::interface("com.system76.CosmicSettings.Printers")]
+impl Printers {
+    #[zlink(rename = "ListPrinters")]
     pub async fn printers_list_printers(
         &mut self,
     ) -> Result<printers::ListPrintersReply, printers::Error> {
@@ -364,10 +333,7 @@ where
             .map(|printers| printers::ListPrintersReply { printers })
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "GetPrinter"
-    )]
+    #[zlink(rename = "GetPrinter")]
     pub async fn printers_get_printer(
         &mut self,
         printer_id: String,
@@ -380,10 +346,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "RefreshAvailableDestinations"
-    )]
+    #[zlink(rename = "RefreshAvailableDestinations")]
     pub async fn printers_refresh_available_destinations(&mut self) -> Result<(), printers::Error> {
         self.0
             .lock()
@@ -393,10 +356,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "StartPrinterApplicationDiscovery"
-    )]
+    #[zlink(rename = "StartPrinterApplicationDiscovery")]
     pub async fn printers_start_printer_application_discovery(
         &mut self,
     ) -> Result<(), printers::Error> {
@@ -408,10 +368,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "StartAddPrinterDiscovery"
-    )]
+    #[zlink(rename = "StartAddPrinterDiscovery")]
     pub async fn printers_start_add_printer_discovery(
         &mut self,
     ) -> Result<printers::StartAddPrinterDiscoveryReply, printers::Error> {
@@ -423,10 +380,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "GetAddPrinterDiscovery"
-    )]
+    #[zlink(rename = "GetAddPrinterDiscovery")]
     pub async fn printers_get_add_printer_discovery(
         &mut self,
     ) -> Result<printers::AddPrinterDiscoveryReply, printers::Error> {
@@ -438,10 +392,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "ConfigureDiscoveredPrinter"
-    )]
+    #[zlink(rename = "ConfigureDiscoveredPrinter")]
     pub async fn printers_configure_discovered_printer(
         &mut self,
         request: printers::ConfigureDiscoveredPrinterRequest,
@@ -454,10 +405,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "GetPrinterConfiguration"
-    )]
+    #[zlink(rename = "GetPrinterConfiguration")]
     pub async fn printers_get_printer_configuration(
         &mut self,
         operation_id: String,
@@ -470,10 +418,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "ListManualSetupPrinterApplications"
-    )]
+    #[zlink(rename = "ListManualSetupPrinterApplications")]
     pub async fn printers_list_manual_setup_printer_applications(
         &mut self,
     ) -> Result<printers::ListManualSetupApplicationsReply, printers::Error> {
@@ -485,10 +430,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "ListPrinterApplications"
-    )]
+    #[zlink(rename = "ListPrinterApplications")]
     pub async fn printers_list_printer_applications(
         &mut self,
     ) -> Result<printers::ListPrinterApplicationsReply, printers::Error> {
@@ -505,11 +447,7 @@ where
             )
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "WatchPrinters",
-        more
-    )]
+    #[zlink(rename = "WatchPrinters", more)]
     pub async fn printers_watch_printers(
         &mut self,
         _more: bool,
@@ -523,10 +461,7 @@ where
             .map(|event| zlink::Reply::new(Some(event)).set_continues(Some(true)))
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "DeletePrinter"
-    )]
+    #[zlink(rename = "DeletePrinter")]
     pub async fn printers_delete_printer(
         &mut self,
         printer_id: String,
@@ -539,10 +474,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "SetPrinterAcceptJobs"
-    )]
+    #[zlink(rename = "SetPrinterAcceptJobs")]
     pub async fn printers_set_printer_accept_jobs(
         &mut self,
         printer_id: String,
@@ -557,10 +489,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "SetPrinterDefault"
-    )]
+    #[zlink(rename = "SetPrinterDefault")]
     pub async fn printers_set_printer_default(
         &mut self,
         printer_id: String,
@@ -573,10 +502,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "ClearPrinterDefault"
-    )]
+    #[zlink(rename = "ClearPrinterDefault")]
     pub async fn printers_clear_printer_default(&mut self) -> Result<(), printers::Error> {
         self.0
             .lock()
@@ -586,10 +512,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "SetPrinterOptionDefault"
-    )]
+    #[zlink(rename = "SetPrinterOptionDefault")]
     pub async fn printers_set_printer_option_default(
         &mut self,
         printer_id: String,
@@ -604,10 +527,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "SetPrinterEnabled"
-    )]
+    #[zlink(rename = "SetPrinterEnabled")]
     pub async fn printers_set_printer_enabled(
         &mut self,
         printer_id: String,
@@ -621,10 +541,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "SetPrinterInfo"
-    )]
+    #[zlink(rename = "SetPrinterInfo")]
     pub async fn printers_set_printer_info(
         &mut self,
         printer_id: String,
@@ -638,10 +555,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "SetPrinterLocation"
-    )]
+    #[zlink(rename = "SetPrinterLocation")]
     pub async fn printers_set_printer_location(
         &mut self,
         printer_id: String,
@@ -655,10 +569,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "PrintTestPage"
-    )]
+    #[zlink(rename = "PrintTestPage")]
     pub async fn printers_print_test_page(
         &mut self,
         printer_id: String,
@@ -672,10 +583,7 @@ where
             .map(|job_id| printers::PrintTestPageReply { job_id })
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "GetPrinterSupplies"
-    )]
+    #[zlink(rename = "GetPrinterSupplies")]
     pub async fn printers_get_printer_supplies(
         &mut self,
         printer_id: String,
@@ -689,7 +597,7 @@ where
             .map(|supplies| printers::GetPrinterSuppliesReply { supplies })
     }
 
-    #[zlink(interface = "com.system76.CosmicSettings.Printers", rename = "GetJobs")]
+    #[zlink(rename = "GetJobs")]
     pub async fn printers_get_jobs(
         &mut self,
         printer_id: String,
@@ -704,7 +612,7 @@ where
             .map(|jobs| printers::GetJobsReply { jobs })
     }
 
-    #[zlink(interface = "com.system76.CosmicSettings.Printers", rename = "MoveJob")]
+    #[zlink(rename = "MoveJob")]
     pub async fn printers_move_job(
         &mut self,
         source_printer_id: String,
@@ -719,10 +627,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "PauseJob"
-    )]
+    #[zlink(rename = "PauseJob")]
     pub async fn printers_pause_job(
         &mut self,
         printer_id: String,
@@ -736,10 +641,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "ResumeJob"
-    )]
+    #[zlink(rename = "ResumeJob")]
     pub async fn printers_resume_job(
         &mut self,
         printer_id: String,
@@ -753,10 +655,7 @@ where
             .await
     }
 
-    #[zlink(
-        interface = "com.system76.CosmicSettings.Printers",
-        rename = "CancelJob"
-    )]
+    #[zlink(rename = "CancelJob")]
     pub async fn printers_cancel_job(
         &mut self,
         printer_id: String,
@@ -773,5 +672,6 @@ where
 
 pub struct DaemonInner {
     pub audio_server: audio_server::Server,
+    #[cfg(feature = "printers")]
     pub printers_server: printers_server::Server,
 }
