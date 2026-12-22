@@ -10,16 +10,22 @@
 
 use cosmic_settings_audio_core as audio;
 use cosmic_settings_audio_server as audio_server;
+use cosmic_settings_varlink_client::power;
+use futures_util::Stream;
 use std::os::fd::OwnedFd;
 use std::path::PathBuf;
 use std::sync::Arc;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, watch};
+use zlink::Reply;
 
-pub async fn init() -> (Daemon, impl Future<Output = ()> + 'static + Send) {
+pub async fn init(
+    ups: watch::Receiver<Option<power::Ups>>,
+) -> (Daemon, impl Future<Output = ()> + 'static + Send) {
     let (audio_ctx, audio_ctx_rx) = audio_server::Context::new().await;
 
     let daemon = Daemon(Arc::new(Mutex::new(DaemonInner {
         audio_server: audio_server::Server::new(audio_ctx.clone()).await,
+        ups,
     })));
 
     (daemon, audio_ctx.run(audio_ctx_rx))
@@ -341,8 +347,36 @@ where
             .set_playback_sink(playback_id, sink_id)
             .await
     }
+
+    #[zlink(
+        interface = "com.system76.CosmicSettings.Power",
+        rename = "RecvUpsState",
+        more
+    )]
+    pub async fn power_recv_ups_state(
+        &mut self,
+        more: bool,
+    ) -> impl Stream<Item = Reply<power::UpsReply>> + Unpin + use<> {
+        let ups = self.0.lock().await.ups.clone();
+        Box::pin(futures_util::stream::unfold(
+            (ups, true),
+            move |(mut ups, first)| async move {
+                if !first && (!more || ups.changed().await.is_err()) {
+                    return None;
+                }
+                let reply = power::UpsReply {
+                    ups: *ups.borrow_and_update(),
+                };
+                Some((
+                    Reply::new(Some(reply)).set_continues(Some(more)),
+                    (ups, false),
+                ))
+            },
+        ))
+    }
 }
 
 pub struct DaemonInner {
     pub audio_server: audio_server::Server,
+    pub ups: watch::Receiver<Option<power::Ups>>,
 }

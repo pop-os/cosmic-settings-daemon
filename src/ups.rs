@@ -2,6 +2,7 @@ use crate::battery::OnBatteryFn;
 use crate::fl;
 use cosmic_config::CosmicConfigEntry;
 use cosmic_settings_daemon_config::{CosmicSettingsDaemonConfig, UpsAction};
+use cosmic_settings_varlink_client::power::Ups as Status;
 use futures::{Stream, StreamExt};
 use notify_rust::{Notification, NotificationHandle, Urgency};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr};
@@ -17,13 +18,6 @@ const NUT_PORT: u16 = 3493;
 const NUT_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const NUT_RETRY_INTERVAL: Duration = Duration::from_secs(60);
 const NUT_TIMEOUT: Duration = Duration::from_secs(2);
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Status {
-    pub on_battery: bool,
-    pub percentage: f64,
-    pub time_to_empty: i64,
-}
 
 #[zbus::proxy(
     default_service = "org.freedesktop.login1",
@@ -41,18 +35,17 @@ struct Countdown {
     notification: Option<NotificationHandle>,
 }
 
-pub async fn monitor(conn: zbus::Connection, ups: watch::Receiver<Option<Status>>) {
+pub async fn monitor(ups: watch::Receiver<Option<Status>>) {
     let low = fl!("ups-battery-low");
     let critical = fl!("ups-battery-critical");
     futures::join!(
         action_monitor(ups.clone()),
         crate::battery::monitor(
             percentages(ups.clone()),
-            watch_power_events(ups.clone()),
+            watch_power_events(ups),
             &low,
             &critical,
         ),
-        publish(conn, ups),
     );
 }
 
@@ -311,24 +304,6 @@ fn watch_power_events(ups: watch::Receiver<Option<Status>>) -> (bool, OnBatteryF
     });
 
     (is_on_battery, watch_fn)
-}
-
-async fn publish(conn: zbus::Connection, mut ups: watch::Receiver<Option<Status>>) {
-    let Ok(daemon) = conn
-        .object_server()
-        .interface::<_, crate::SettingsDaemon>(crate::DBUS_PATH)
-        .await
-    else {
-        return;
-    };
-
-    while ups.changed().await.is_ok() {
-        _ = daemon
-            .get()
-            .await
-            .ups_changed(daemon.signal_emitter())
-            .await;
-    }
 }
 
 fn on_battery(status: &Option<Status>) -> bool {

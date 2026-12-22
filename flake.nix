@@ -95,6 +95,7 @@
                 ./data
                 ./geonames
                 ./src
+                ./varlink-client
                 ./varlink-server
                 ./Cargo.toml
                 ./Cargo.lock

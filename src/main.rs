@@ -87,7 +87,6 @@ struct SettingsDaemon {
         RwLock<HashMap<(String, u64), (Connection, ObjectPath<'static>, WellKnownName<'static>)>>,
     >,
     wayland_sender: calloop::channel::Sender<wayland::Cmd>,
-    ups: tokio::sync::watch::Receiver<Option<ups::Status>>,
 }
 
 #[derive(Debug)]
@@ -243,14 +242,6 @@ impl SettingsDaemon {
 
     #[zbus(property)]
     async fn set_keyboard_brightness(&self, _value: i32) {}
-
-    #[zbus(property)]
-    async fn ups(&self) -> (bool, bool, f64, i64) {
-        match *self.ups.borrow() {
-            Some(ups) => (true, ups.on_battery, ups.percentage, ups.time_to_empty),
-            None => (false, false, 0.0, 0),
-        }
-    }
 
     async fn increase_display_brightness(
         &self,
@@ -540,7 +531,9 @@ async fn main() -> ExitCode {
 
     let result: zbus::Result<()> = task::LocalSet::new()
         .run_until(async move {
-            let (varlink_daemon, varlink_backend) = cosmic_settings_varlink_server::init().await;
+            let ups = ups::status();
+            let (varlink_daemon, varlink_backend) =
+                cosmic_settings_varlink_server::init(ups.clone()).await;
             let varlink_daemon_context = varlink_daemon.0.clone();
 
             task::spawn_local(async move {
@@ -654,7 +647,6 @@ async fn main() -> ExitCode {
             }
             let watched_configs = Arc::new(RwLock::new(HashMap::new()));
             let watched_states = Arc::new(RwLock::new(HashMap::new()));
-            let ups = ups::status();
             let settings_daemon = SettingsDaemon {
                 varlink_daemon: varlink_daemon_context.clone(),
                 logind_session: logind_session.ok(),
@@ -664,7 +656,6 @@ async fn main() -> ExitCode {
                 watched_configs: watched_configs.clone(),
                 watched_states: watched_states.clone(),
                 wayland_sender: wayland::run(),
-                ups: ups.clone(),
             };
 
             let connection = zbus::connection::Builder::session()
@@ -678,7 +669,7 @@ async fn main() -> ExitCode {
                 backlight_monitor_task(backlights, conn_clone).await;
             });
 
-            tokio::task::spawn_local(ups::monitor(connection.clone(), ups));
+            tokio::task::spawn_local(ups::monitor(ups));
             tokio::task::spawn_local(battery::low_power_monitor());
 
             let conn_clone = connection.clone();
