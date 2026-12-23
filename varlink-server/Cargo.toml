@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 cosmic-settings-audio-core = { path = "../audio-core" }
 cosmic-settings-audio-server = { path = "../audio-server" }
+cosmic-settings-varlink-client = { path = "../varlink-client" }
 dirs = "7.0.0"
 futures-util = "0.3.34"
 serde = "1.0.229"

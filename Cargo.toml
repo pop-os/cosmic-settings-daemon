@@ -19,6 +19,7 @@ members = [
     "cosmic-settings-daemon-config",
     "geonames",
     "cosmic-pipewire",
+    "varlink-client",
     "varlink-server",
     "cosmic-sound-theme",
 ]
@@ -29,7 +30,7 @@ cosmic-theme = { git = "https://github.com/pop-os/libcosmic" }
 tokio = { version = "1.54.1" }
 
 [workspace.dependencies.zlink]
-version = "0.8"
+version = "0.10"
 default-features = false
 features = ["tokio"]
 
@@ -43,6 +44,7 @@ cosmic-settings-audio-server = { path = "./audio-server" }
 cosmic-settings-daemon-config = { path = "./cosmic-settings-daemon-config", features = [
     "greeter",
 ] }
+cosmic-settings-varlink-client = { path = "./varlink-client" }
 cosmic-settings-varlink-server = { path = "./varlink-server" }
 cosmic-sound-theme = { path = "./cosmic-sound-theme" }
 cosmic-theme.export = true
