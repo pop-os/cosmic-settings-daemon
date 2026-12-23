@@ -155,6 +155,10 @@ pub enum Action {
 pub enum System {
     /// Opens the application library
     AppLibrary,
+    /// Opens the (alt+tab) window switcher for just the focused application
+    AppWindowSwitcher,
+    /// Opens the (alt+shift+tab) window switcher for just the focused application
+    AppWindowSwitcherPrevious,
     /// Decreases screen brightness
     BrightnessDown,
     /// Increases screen brightness

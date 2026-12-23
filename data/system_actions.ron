@@ -1,6 +1,10 @@
 {
     /// Opens the application library
     AppLibrary: "cosmic-app-library",
+    /// Opens the (alt+tab) window switcher for the focused application
+    AppWindowSwitcher: "cosmic-launcher app-window-next",
+    ///Opens the (alt+shift+tab) window switcher for the focused application
+    AppWindowSwitcherPrevious: "cosmic-launcher app-window-prev",
     /// Decreases screen brightness
     BrightnessDown: "busctl --user call com.system76.CosmicSettingsDaemon /com/system76/CosmicSettingsDaemon com.system76.CosmicSettingsDaemon DecreaseDisplayBrightness",
     /// Increases screen brightness
