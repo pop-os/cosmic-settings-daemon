@@ -225,7 +225,7 @@ pub enum State {
     Released,
 }
 
-pub struct SystemActionsImpl(SystemActions);
+pub struct SystemActionsImpl(pub SystemActions);
 
 struct SystemActionsMapVisitor;
 
