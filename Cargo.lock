@@ -926,6 +926,7 @@ dependencies = [
  "numtoa",
  "ron",
  "serde",
+ "serde_json",
  "tokio",
  "tokio-util",
  "tracing",

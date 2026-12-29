@@ -24,7 +24,6 @@ Depends:
   acpid,
   adw-gtk3,
   pop-sound-theme,
-  pulseaudio-utils,
   ${misc:Depends},
   ${shlibs:Depends}
 Recommends:
