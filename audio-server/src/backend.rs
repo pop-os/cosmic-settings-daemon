@@ -10,7 +10,6 @@ use cosmic_settings_daemon_config::{CosmicSettingsDaemonConfig, CosmicSettingsDa
 use futures_util::{SinkExt, StreamExt};
 use intmap::IntMap;
 use pipewire::Availability;
-use std::process::Stdio;
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 use tokio::net::unix::pipe;
@@ -374,48 +373,33 @@ impl Model {
     pub fn set_default_sink_node_id(&mut self, node_id: NodeId, save: bool) {
         tracing::debug!(target: "audio-backend", "set default sink node {node_id}");
 
-        // Use pactl if the node is not a device node.
-        let virtual_sink_name: Option<String> =
-            if let Some(device_id) = self.node_devices.get(node_id).cloned() {
-                // Get route index of the selected node and apply it to the device.
-                if let Some(card_profile_device) = self
-                    .node_info
-                    .get(node_id)
-                    .and_then(|n| n.card_profile_device)
-                    && let Some(routes) = self.device_routes.get(device_id)
-                    && let Some(route) = routes
-                        .iter()
-                        .find(|r| r.device as u32 == card_profile_device)
-                {
-                    self.pipewire_send(pipewire::Request::SetRoute(
-                        device_id,
-                        card_profile_device,
-                        route.device as u32,
-                        save,
-                    ));
-                }
-
-                None
-            } else {
-                self.node_info.get(node_id).map(|node| node.name.clone())
-            };
-
-        tokio::task::spawn(async move {
-            if let Some(node_name) = virtual_sink_name {
-                pactl_set_default_sink(&node_name).await
-            } else {
-                set_default(node_id).await
+        if let Some(device_id) = self.node_devices.get(node_id).cloned() {
+            // Get route index of the selected node and apply it to the device.
+            if let Some(card_profile_device) = self
+                .node_info
+                .get(node_id)
+                .and_then(|n| n.card_profile_device)
+                && let Some(routes) = self.device_routes.get(device_id)
+                && let Some(route) = routes
+                    .iter()
+                    .find(|r| r.device as u32 == card_profile_device)
+            {
+                self.pipewire_send(pipewire::Request::SetRoute(
+                    device_id,
+                    card_profile_device,
+                    route.device as u32,
+                    save,
+                ));
             }
-        });
+        }
+
+        self.set_default_configured_node(node_id, "default.configured.audio.sink");
     }
 
     pub fn set_default_source_node_id(&mut self, node_id: NodeId, save: bool) {
         tracing::debug!(target: "audio-backend", "set default source node {node_id}");
 
-        // Use pactl if the node is not a device node.
-        let virtual_source_name: Option<String> = if let Some(device_id) =
-            self.node_devices.get(node_id).cloned()
-        {
+        if let Some(device_id) = self.node_devices.get(node_id).cloned() {
             // Get route index of the selected node and apply it to the device.
             if let Some(card_profile_device) = self
                 .node_info
@@ -434,18 +418,27 @@ impl Model {
                     save,
                 ));
             }
+        }
 
-            None
-        } else {
-            self.node_info.get(node_id).map(|node| node.name.clone())
+        self.set_default_configured_node(node_id, "default.configured.audio.source");
+    }
+
+    fn set_default_configured_node(&self, node_id: NodeId, key: &str) {
+        let Some(node) = self.node_info.get(node_id) else {
+            tracing::warn!(node_id, "default node not found");
+            return;
         };
 
-        tokio::task::spawn(async move {
-            if let Some(node_name) = virtual_source_name {
-                pactl_set_default_source(&node_name).await
-            } else {
-                set_default(node_id).await
-            }
+        let Ok(name) = serde_json::to_string(&node.name) else {
+            return;
+        };
+
+        self.pipewire_send(pipewire::Request::SetMetadataProperty {
+            name: "default".to_owned(),
+            subject: 0,
+            key: key.to_owned(),
+            type_: Some("Spa:String:JSON".to_owned()),
+            value: Some(format!("{{ \"name\": {name} }}")),
         });
     }
 
@@ -1069,17 +1062,12 @@ impl Model {
                     .daemon_config_context
                     .set::<bool>("mono_sound", enabled);
 
-                // Configure pipewire-pulse to force enable/disable mono as well.
-                tokio::spawn(async move {
-                    _ = tokio::process::Command::new("pactl")
-                        .args([
-                            "send-message",
-                            "/core",
-                            "pipewire-pulse:force-mono-output",
-                            enabled.to_string().as_str(),
-                        ])
-                        .status()
-                        .await;
+                self.pipewire_send(pipewire::Request::SetMetadataProperty {
+                    name: "sm-settings".to_owned(),
+                    subject: 0,
+                    key: "node.features.audio.mono".to_owned(),
+                    type_: Some("Spa:String:JSON".to_owned()),
+                    value: Some(enabled.to_string()),
                 });
             }
 
@@ -1309,41 +1297,6 @@ pub enum Message {
     SubscribeV2(Arc<pipe::Sender>),
     /// On init of the subscription, channels for closing background threads are given to the app.
     Init(Arc<pipewire::Sender>),
-}
-
-// TODO: Use pipewire library
-pub async fn set_default(id: u32) {
-    tracing::debug!(target: "audio-backend", "setting default node {id}");
-    let id = numtoa::BaseN::<10>::u32(id);
-    _ = tokio::process::Command::new("wpctl")
-        .args(["set-default", id.as_str()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await;
-}
-
-/// Use this to set a virtual sink as a default.
-/// TODO: We should be able to set this with pipewire-rs somehow.
-pub async fn pactl_set_default_sink(node_name: &str) {
-    tracing::debug!(target: "audio-backend", "setting default virtual node {node_name}");
-    _ = tokio::process::Command::new("pactl")
-        .args(["set-default-sink", node_name])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await;
-}
-
-/// Use this to set a virtual sink as a default.
-/// TODO: We should be able to set this with pipewire-rs somehow.
-pub async fn pactl_set_default_source(node_name: &str) {
-    _ = tokio::process::Command::new("pactl")
-        .args(["set-default-source", node_name])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .await;
 }
 
 pub fn pipewire_profile_to_cosmic(
