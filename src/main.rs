@@ -531,9 +531,10 @@ async fn main() -> ExitCode {
 
     let result: zbus::Result<()> = task::LocalSet::new()
         .run_until(async move {
+            let connection = zbus::Connection::session().await?;
             let ups = ups::status();
             let (varlink_daemon, varlink_backend) =
-                cosmic_settings_varlink_server::init(ups.clone()).await;
+                cosmic_settings_varlink_server::init(ups.clone(), connection.clone()).await;
             let varlink_daemon_context = varlink_daemon.0.clone();
 
             task::spawn_local(async move {
@@ -658,11 +659,11 @@ async fn main() -> ExitCode {
                 wayland_sender: wayland::run(),
             };
 
-            let connection = zbus::connection::Builder::session()
-                .name(DBUS_NAME)
-                .serve_at(DBUS_PATH, settings_daemon)
-                .build()
+            connection
+                .object_server()
+                .at(DBUS_PATH, settings_daemon)
                 .await?;
+            connection.request_name(DBUS_NAME).await?;
 
             let conn_clone = connection.clone();
             task::spawn_local(async move {

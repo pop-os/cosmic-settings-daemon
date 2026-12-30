@@ -30,11 +30,11 @@
     /// Mutes the active microphone
     MuteMic: "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle",
     /// Plays and Pauses audio
-    PlayPause: "playerctl play-pause",
+    PlayPause: "varlinkctl call $XDG_RUNTIME_DIR/com.system76.CosmicSettings com.system76.CosmicSettings.Media.PlayPause {}",
     /// Goes to the next track
-    PlayNext: "playerctl next",
+    PlayNext: "varlinkctl call $XDG_RUNTIME_DIR/com.system76.CosmicSettings com.system76.CosmicSettings.Media.Next {}",
     /// Goes to the previous track
-    PlayPrev: "playerctl previous",
+    PlayPrev: "varlinkctl call $XDG_RUNTIME_DIR/com.system76.CosmicSettings com.system76.CosmicSettings.Media.Previous {}",
     /// Power off handler
     PowerOff: "cosmic-osd shutdown",
     /// Takes a screenshot

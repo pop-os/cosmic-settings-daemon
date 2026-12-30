@@ -27,6 +27,4 @@ Depends:
   pulseaudio-utils,
   ${misc:Depends},
   ${shlibs:Depends}
-Recommends:
-  playerctl,
 Description: Cosmic settings daemon

@@ -14,6 +14,7 @@ futures-util = "0.3.34"
 serde = "1.0.229"
 tokio = "1.54.1"
 tracing = "0.1.44"
+zbus = { version = "6.2.1", default-features = false, features = ["proxy", "tokio"] }
 
 [dependencies.zlink]
 workspace = true

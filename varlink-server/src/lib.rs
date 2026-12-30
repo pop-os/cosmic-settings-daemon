@@ -18,14 +18,18 @@ use std::sync::Arc;
 use tokio::sync::{Mutex, watch};
 use zlink::Reply;
 
+mod media;
+
 pub async fn init(
     ups: watch::Receiver<Option<power::Ups>>,
+    session: zbus::Connection,
 ) -> (Daemon, impl Future<Output = ()> + 'static + Send) {
     let (audio_ctx, audio_ctx_rx) = audio_server::Context::new().await;
 
     let daemon = Daemon(Arc::new(Mutex::new(DaemonInner {
         audio_server: audio_server::Server::new(audio_ctx.clone()).await,
         ups,
+        session,
     })));
 
     (daemon, audio_ctx.run(audio_ctx_rx))
@@ -38,6 +42,11 @@ fn socket_path() -> PathBuf {
 }
 
 pub struct Daemon(pub Arc<Mutex<DaemonInner>>);
+
+async fn media_control(daemon: &Mutex<DaemonInner>, command: media::Command) {
+    let session = daemon.lock().await.session.clone();
+    media::control(&session, command).await;
+}
 
 impl Daemon {
     pub async fn run(self) {
@@ -348,6 +357,21 @@ where
             .await
     }
 
+    #[zlink(interface = "com.system76.CosmicSettings.Media", rename = "PlayPause")]
+    pub async fn media_play_pause(&mut self) {
+        media_control(&self.0, media::Command::PlayPause).await;
+    }
+
+    #[zlink(interface = "com.system76.CosmicSettings.Media", rename = "Next")]
+    pub async fn media_next(&mut self) {
+        media_control(&self.0, media::Command::Next).await;
+    }
+
+    #[zlink(interface = "com.system76.CosmicSettings.Media", rename = "Previous")]
+    pub async fn media_previous(&mut self) {
+        media_control(&self.0, media::Command::Previous).await;
+    }
+
     #[zlink(
         interface = "com.system76.CosmicSettings.Power",
         rename = "RecvUpsState",
@@ -379,4 +403,5 @@ where
 pub struct DaemonInner {
     pub audio_server: audio_server::Server,
     pub ups: watch::Receiver<Option<power::Ups>>,
+    session: zbus::Connection,
 }
