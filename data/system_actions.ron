@@ -40,7 +40,7 @@
     /// Takes a screenshot
     Screenshot: "cosmic-screenshot",
     /// Suspend the system
-    Suspend: "systemctl suspend",
+    Suspend: "busctl --system call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager Suspend b true",
     /// Toggles the screen reader
     ScreenReader: "busctl --user call com.system76.CosmicSettingsDaemon /com/system76/CosmicSettingsDaemon com.system76.CosmicSettingsDaemon ScreenReader",
     /// Opens the system default terminal
