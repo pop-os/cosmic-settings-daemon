@@ -155,7 +155,7 @@ impl Binding {
         }
 
         if let Some(key) = self.key {
-            string.push_str(&xkb::keysym_get_name(key));
+            string.push_str(&key_display_name(key));
         } else if !string.is_empty() {
             string.remove(string.len() - 1);
         }
@@ -203,6 +203,14 @@ impl FromStr for Binding {
         }
 
         Ok(binding)
+    }
+}
+
+// grave is meaningless to most people, so show it as ` instead
+fn key_display_name(key: xkb::Keysym) -> String {
+    match key {
+        xkb::Keysym::grave => String::from("`"),
+        _ => xkb::keysym_get_name(key),
     }
 }
 
@@ -279,6 +287,21 @@ mod tests {
 
         // At least one key is required.
         assert!(Binding::from_str(" ").is_err());
+    }
+
+    #[test]
+    fn binding_display_grave() {
+        let binding = Binding::new(Modifiers::new().alt(), Some(xkbcommon::xkb::Keysym::grave));
+        assert_eq!(binding.to_string(), "Alt+`");
+        // The displayed text parses back to the same binding.
+        assert_eq!(Binding::from_str(&binding.to_string()), Ok(binding));
+
+        let binding = Binding::new(
+            Modifiers::new().alt().shift(),
+            Some(xkbcommon::xkb::Keysym::grave),
+        );
+        assert_eq!(binding.to_string(), "Alt+Shift+`");
+        assert_eq!(Binding::from_str(&binding.to_string()), Ok(binding));
     }
 
     #[test]
