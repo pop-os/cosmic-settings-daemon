@@ -81,15 +81,15 @@ pub trait CosmicAudioProxy {
 
     async fn sink_mute_toggle(&mut self) -> zlink::Result<Result<Mute, Error>>;
 
-    async fn sink_volume_lower(&mut self, step: u32) -> zlink::Result<Result<Volume, Error>>;
+    async fn sink_volume_lower(&mut self) -> zlink::Result<Result<Volume, Error>>;
 
-    async fn sink_volume_raise(&mut self, step: u32) -> zlink::Result<Result<Volume, Error>>;
+    async fn sink_volume_raise(&mut self) -> zlink::Result<Result<Volume, Error>>;
 
     async fn source_mute_toggle(&mut self) -> zlink::Result<Result<Mute, Error>>;
 
-    async fn source_volume_lower(&mut self, step: u32) -> zlink::Result<Result<Volume, Error>>;
+    async fn source_volume_lower(&mut self) -> zlink::Result<Result<Volume, Error>>;
 
-    async fn source_volume_raise(&mut self, step: u32) -> zlink::Result<Result<Volume, Error>>;
+    async fn source_volume_raise(&mut self) -> zlink::Result<Result<Volume, Error>>;
 
     async fn set_default(&mut self, node_id: u32, save: bool) -> zlink::Result<Result<(), Error>>;
 

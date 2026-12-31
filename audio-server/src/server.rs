@@ -173,6 +173,15 @@ impl Server {
         set_node_volume(&mut model, id, volume, None)
     }
 
+    pub async fn set_source_volume(&mut self, volume: u32) -> Result<Volume, Error> {
+        let mut model = self.backend.model.lock().await;
+        let node_id = model.active_source_node.ok_or(Error::NoActiveSource)?;
+        let entry = model.node_volumes.entry(node_id).or_insert((100, None));
+        entry.0 = volume;
+        let (volume, balance) = *entry;
+        set_node_volume(&mut model, node_id, volume, balance)
+    }
+
     pub async fn sink_mute_toggle(&mut self) -> Result<Mute, Error> {
         let mut model = self.backend.model.lock().await;
         let Some(node_id) = model.active_sink_node else {
@@ -237,15 +246,6 @@ impl Server {
 
         let mut model = self.backend.model.lock().await;
         let node_id = model.active_sink_node.ok_or(Error::NoActiveSink)?;
-        let entry = model.node_volumes.entry(node_id).or_insert((100, None));
-        entry.0 = volume;
-        let (volume, balance) = *entry;
-        set_node_volume(&mut model, node_id, volume, balance)
-    }
-
-    pub async fn set_source_volume(&mut self, volume: u32) -> Result<Volume, Error> {
-        let mut model = self.backend.model.lock().await;
-        let node_id = model.active_source_node.ok_or(Error::NoActiveSink)?;
         let entry = model.node_volumes.entry(node_id).or_insert((100, None));
         entry.0 = volume;
         let (volume, balance) = *entry;
