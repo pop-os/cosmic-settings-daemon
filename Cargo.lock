@@ -1024,6 +1024,7 @@ dependencies = [
  "serde",
  "tokio",
  "tracing",
+ "zbus",
  "zlink",
 ]
 
